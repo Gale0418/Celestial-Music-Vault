@@ -41,3 +41,37 @@
 
 - 全息背景／前景／UI 分層與輸入光澤僅作概念參考；本輪 brief 範圍包含歌曲播放面板、聆聽詳情卡與底部 `PlayerBar`／`MiniPlayerBar`，採原生 SwiftUI 與既有 Celestial parallax 實作，不引入票卡 runtime 或外部圖片分割服務。
 - 沿用既有土星背景、使用者歌曲封面與原創素材來源；不新增點陣素材。原創素材來源見 `Native/SATURN_ASSET_PROVENANCE.md`。
+
+
+## 2026-12-22：景深融合延伸（待 Xcode／實機驗收）
+
+### 改造範圍
+
+- **保留原有產品契約**：圓形真實封面、固定月環、PCM 波形、右側播放面板與原有 24 pt 版型偏移不動；不採用票根切口、月環反光、封面自轉或無輸入的自動搖擺。
+- **三平面景深**：遠景銀河用既有 `SkyMilkyWayDepth`、中層新增輕量 radial-glow、近景用既有 Metal 土星／星環 shader。三層依同一份輸入樣本做不同方向、不同幅度的位移，模擬空間深度而非重建三維場景。
+- **土星面板全息**：右側歌曲資訊面板、聆聽詳情與下方播放列的背景層小角度 `rotation3DEffect`，加入位移陰影與原有有界流光。面板前景文字、按鈕、進度條與點擊區完全不旋轉。
+- **4 秒呼吸柔光**：中層柔光明度於 70–100% 緩慢變化（不改位置、不做空閒搖擺）。與原有土星主時間軸分開，僅啟用時以最低 15 fps 畫面更新周期驅動；減少動態效果時保留靜態明度。
+- **設定**：在 SettingsView 增加土星景深開關及 0.5–2.0 倍強度滑桿，設定只存在本機 UserDefaults，不觸及音訊、購買或媒體庫。
+- **輸入與電力**：使用已存在、單例化的 `CMMotionManager`（20 Hz）及 Mac 視窗指標表面（最高 30 Hz），沒有第二組感測器、沒有常駐 60 fps 的新增全頁重繪。App 停用／主題切換／關閉景深／Reduce Motion／Reduce Transparency／Increased Contrast 時歸零並停止取樣。過渡沿用 0.16 秒平滑動畫。
+- **邊界保護**：由於目前土星背景預留 64 pt overscan，各景深平面的位移上限為遠景 ±24、中層 ±22、近景 ±30 pt，2.0 倍會先增加反應斜率，達到邊界後飽和，避免露出貼圖缺口。
+
+### 兩個 Skill 與兩份推文的正確用途
+
+| 資料 | 採用方式 | 不採用的部分 |
+| --- | --- | --- |
+| [ply2d / Sprite Stacking](https://github.com/danielwh2/ply2d) | **未來離線素材管線**：將原創微型太空船／裝飾物烘焙成少量視角貼圖，供收藏館、視覺化小物展示 | 不在原生 SwiftUI 載入 TypeScript runtime；不讓成千切片進入播放器主畫面；非本 PR 功能 |
+| [LerSent001/holo-card](https://github.com/LerSent001/holo-card) | **未來素材管線與分層設計參考**：前景、背景、UI、輪廓光分離；人工對齊檢查 | 不自動上傳私人封面；不引入 Node API 服務或 Python runtime；此 PR 不假裝已拆好原始專輯圖 |
+| [@cabbitar，2026-11-21](https://teapawt.org/cabbitar/status/2124225587623473600) | 借用 3 層視差、低通平滑、動態陰影、4 秒呼吸柔光、倍率設定的視覺規格 | Android `WallpaperService`／`SensorManager`／`res/drawable` 不適用此 SwiftUI App |
+| [@mylifcc 動態卡片](https://x.com/mylifcc/status/2099348731435139234) | 借用裁切、透視、狹窄流光帶和跟手概念；原始 X 內容未能直接抓取，文字以使用者提供的引用為依據 | 不加入票卡缺口、不搬用 CSS／JS loop，也不加閒置正弦自動搖擺 |
+
+### 驗收門檻
+
+- [ ] Mac Debug 與 Release、iPad Debug 原生 Xcode 建置；檢查 Swift 6 strict concurrency。
+- [ ] Mac 視窗指標依位置移動，停下後鏡面保持靜止；hover／按鈕仍可點擊、拖曳進度無偏移。
+- [ ] 實體 iPad 直向與橫向各測初始校準、±12°、前景／遠景反向位移與不中斷播放；離開 App 或鎖定螢幕時停止感測。
+- [ ] 深度 0.5／1／2 倍及關閉開關；高倍率無白邊、陰影截斷、卡片硬邊、內容位移。
+- [ ] Reduce Motion／Reduce Transparency／Increase Contrast／VoiceOver／Dynamic Type 大字：播放操作和視覺階層不回歸。
+- [ ] GPU／CPU／耗電基準：先量測「關閉景深」與「開啟景深」在 Mac/iPad 的差值；必要時關閉柔光層、降低更新頻率，不假設 60 fps。
+- [ ] 實體影片與完整導航驗收後才考慮合併、下一版送審。
+
+**目前證據狀態**：僅完成 GitHub 原始碼改動與靜態檢視，沒有在本會話執行 macOS/iPadOS Xcode 建置、手機／平板傾斜實測或 GPU profiling；不要標示成已通過實機驗收。
