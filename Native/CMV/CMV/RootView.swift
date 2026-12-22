@@ -63,6 +63,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var appModel
     @AppStorage(CelestialDepthPreferences.enabledKey) private var saturnDepthEnabled = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
@@ -97,7 +98,8 @@ struct RootView: View {
                 }
             }
             .environment(\.cmvRootViewport, rootViewport)
-            .celestialPointerSurface(enabled: appModel.selectedTheme == .titaniumEclipse && saturnDepthEnabled)
+            .celestialPointerSurface(enabled: appModel.selectedTheme == .titaniumEclipse
+                && saturnDepthEnabled && !reduceTransparency && contrast != .increased)
             .modifier(CMVStorybookTextStyle())
             .environment(\.cmvTheme, .palette(appModel.selectedTheme))
             .preferredColorScheme(appModel.selectedTheme == .emeraldAurora ? .light : .dark)
