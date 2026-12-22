@@ -41,6 +41,7 @@ struct CelestialBackground: View {
     @Environment(\.colorSchemeContrast) private var colorSchemeContrast
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.cmvRootViewport) private var rootViewport
+    @AppStorage(CelestialDepthPreferences.enabledKey) private var depthEnabled = true
     @State private var skyElapsed: TimeInterval = 0
     @State private var skyAnchor: TimeInterval?
     @State private var planisphereDate = Date.now
@@ -156,6 +157,37 @@ struct CelestialBackground: View {
         .frame(width: geometry.size.width,
                height: geometry.size.height,
                alignment: rootAlignment)
+
+        // A separate mid-depth light plane, breathing between 70–100% every
+        // four seconds. It never moves on its own; only sensor/pointer input
+        // changes its location. The clock pauses when the scene is inactive.
+        if theme.id == .titaniumEclipse && depthEnabled
+            && !reduceTransparency && colorSchemeContrast != .increased {
+            TimelineView(.animation(minimumInterval: 1.0 / 15.0,
+                                    paused: !shouldAnimate)) { timeline in
+                let now = timeline.date.timeIntervalSinceReferenceDate
+                let seconds = reduceMotion ? 0 :
+                    skyElapsed + (skyAnchor.map { max(0, now - $0) } ?? 0)
+                let phase = (sin(seconds * .pi / 2) + 1) * 0.5
+                let opacity = reduceMotion ? 0.85 : (0.70 + 0.30 * phase)
+                RadialGradient(
+                    colors: [
+                        Color(red: 0.95, green: 0.72, blue: 0.40).opacity(0.12),
+                        Color(red: 0.31, green: 0.70, blue: 0.85).opacity(0.05),
+                        .clear
+                    ],
+                    center: UnitPoint(x: 0.77, y: 0.42),
+                    startRadius: 0,
+                    endRadius: max(contentSize.width, contentSize.height) * 0.62
+                )
+                .opacity(opacity)
+            }
+            .isolatedAnimationSurface()
+            .frame(width: contentSize.width, height: contentSize.height)
+            .offset(x: portraitShift + cameraOffset.width,
+                    y: cameraOffset.height)
+            .celestialParallax(.glow, enabled: backgroundParallaxEnabled)
+        }
         }
         .frame(width: geometry.size.width, height: geometry.size.height, alignment: rootAlignment)
         .clipped()
