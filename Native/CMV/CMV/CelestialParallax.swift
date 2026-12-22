@@ -8,6 +8,17 @@ import UIKit
 import AppKit
 #endif
 
+/// Local-only settings shared by the Saturn view and its Settings screen.
+enum CelestialDepthPreferences {
+    static let enabledKey = "cmv.saturn.depth.enabled"
+    static let strengthKey = "cmv.saturn.depth.strength"
+
+    static func boundedStrength(_ value: Double) -> CGFloat {
+        guard value.isFinite else { return 1 }
+        return CGFloat(min(2, max(0.5, value)))
+    }
+}
+
 /// A normalized, bounded parallax sample shared by the celestial decorations.
 ///
 /// `x` and `y` are always in `-1...1`. The layer specific values intentionally
@@ -38,17 +49,34 @@ struct CelestialParallaxSample: Equatable, Sendable {
         Double(x) * 5
     }
 
-    fileprivate func offset(for layer: CelestialParallaxLayer) -> CGSize {
+    /// 5/12/25-like depth ordering without translating artwork out of its
+    /// pre-existing overscan. The planet is the near plane, moving opposite
+    /// the distant galaxy; the soft optical glow lies between them.
+    fileprivate func offset(for layer: CelestialParallaxLayer, strength: CGFloat) -> CGSize {
+        func limited(_ value: CGFloat, to limit: CGFloat) -> CGFloat {
+            min(limit, max(-limit, value))
+        }
         switch layer {
-        case .distantBackground: CGSize(width: -x * 8, height: -y * 8)
-        case .background: backgroundOffset
-        case .cover: coverOffset
-        case .interface: .zero
+        case .distantBackground:
+            return CGSize(width: limited(-x * 8 * strength, to: 24),
+                          height: limited(-y * 8 * strength, to: 24))
+        case .glow:
+            return CGSize(width: limited(x * 12 * strength, to: 22),
+                          height: limited(y * 12 * strength, to: 22))
+        case .background:
+            // 30pt cap avoids exposed edges in the current 64pt overscan.
+            return CGSize(width: limited(x * 24 * strength, to: 30),
+                          height: limited(y * 24 * strength, to: 30))
+        case .cover:
+            return CGSize(width: limited(x * 10 * strength, to: 20),
+                          height: limited(y * 10 * strength, to: 20))
+        case .interface:
+            return .zero
         }
     }
 
-    fileprivate func rotation(for layer: CelestialParallaxLayer) -> Angle {
-        layer == .cover ? .degrees(coverRotationDegrees) : .zero
+    fileprivate func rotation(for layer: CelestialParallaxLayer, strength: CGFloat) -> Angle {
+        layer == .cover ? .degrees(coverRotationDegrees * Double(strength)) : .zero
     }
 
     private static func clamp(_ value: CGFloat) -> CGFloat {
@@ -59,6 +87,7 @@ struct CelestialParallaxSample: Equatable, Sendable {
 
 enum CelestialParallaxLayer {
     case distantBackground
+    case glow
     case background
     case cover
     /// Only light moves across UI surfaces; controls never move.
@@ -83,6 +112,7 @@ private struct CelestialCoverTilt: ViewModifier {
 /// the planet shader keeps its own fixed light source and cloud coordinates.
 private struct CelestialSkySheen: ViewModifier {
     let sample: CelestialParallaxSample
+    let strength: CGFloat
     let enabled: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
@@ -100,9 +130,9 @@ private struct CelestialSkySheen: ViewModifier {
                         .init(color: .clear, location: 0.90)
                     ], startPoint: .topLeading, endPoint: .bottomTrailing)
                     .scaleEffect(1.5)
-                    .rotationEffect(.degrees(Double(sample.x - sample.y) * 12))
-                    .offset(x: sample.x * geometry.size.width * 0.24,
-                            y: sample.y * geometry.size.height * 0.18)
+                    .rotationEffect(.degrees(Double(sample.x - sample.y) * Double(strength) * 12))
+                    .offset(x: sample.x * geometry.size.width * 0.24 * strength,
+                            y: sample.y * geometry.size.height * 0.18 * strength)
                     .blendMode(.screen)
                 }
                 .clipped()
@@ -117,37 +147,56 @@ private struct CelestialSkySheen: ViewModifier {
 /// The caller clips the reflection to the panel's own rounded shape.
 private struct CelestialPanelSheen: ViewModifier {
     let sample: CelestialParallaxSample
+    let strength: CGFloat
     let enabled: Bool
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
+    private var opticsEnabled: Bool {
+        enabled && !reduceTransparency && contrast != .increased
+    }
+
     func body(content: Content) -> some View {
-        content.overlay {
-            if enabled && !reduceTransparency && contrast != .increased {
-                GeometryReader { geometry in
-                    let stripWidth = min(260, max(100, geometry.size.width * 0.32))
-                    let horizontalTravel = max(0, (geometry.size.width - stripWidth) / 2)
-                    LinearGradient(stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .cyan.opacity(0.13), location: 0.24),
-                        .init(color: .white.opacity(0.18), location: 0.47),
-                        .init(color: .purple.opacity(0.10), location: 0.62),
-                        .init(color: .yellow.opacity(0.08), location: 0.76),
-                        .init(color: .clear, location: 1)
-                    ], startPoint: .leading, endPoint: .trailing)
-                    // A bounded-width reflection with transparent sides. The tall
-                    // strip covers wide player bars without exposing rotated edges.
-                    .frame(width: stripWidth,
-                           height: max(geometry.size.width, geometry.size.height) * 3)
-                    .rotationEffect(.degrees(-24 + Double(sample.x - sample.y) * 12))
-                    .position(x: geometry.size.width / 2 + sample.x * horizontalTravel,
-                              y: geometry.size.height * (0.5 + sample.y * 0.25))
-                    .blendMode(.screen)
+        // Tilt ONLY the decorative background plane. The song title, seek bar,
+        // transport buttons, and their hit targets are never transformed.
+        let x = Double(sample.x * strength)
+        let y = Double(sample.y * strength)
+        content
+            .rotation3DEffect(.degrees(opticsEnabled ? -y * 3.0 : 0),
+                              axis: (x: 1, y: 0, z: 0), perspective: 0.12)
+            .rotation3DEffect(.degrees(opticsEnabled ? x * 3.0 : 0),
+                              axis: (x: 0, y: 1, z: 0), perspective: 0.12)
+            .shadow(color: opticsEnabled ? .black.opacity(0.22) : .clear,
+                    radius: opticsEnabled ? 14 : 0,
+                    x: opticsEnabled ? CGFloat(x * 6) : 0,
+                    y: opticsEnabled ? 10 + CGFloat(y * 4) : 0)
+            .overlay {
+                if opticsEnabled {
+                    GeometryReader { geometry in
+                        let stripWidth = min(260, max(100, geometry.size.width * 0.32))
+                        let horizontalTravel = max(0, (geometry.size.width - stripWidth) / 2)
+                        let travelX = min(horizontalTravel, max(-horizontalTravel,
+                                                               CGFloat(x) * horizontalTravel))
+                        LinearGradient(stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .cyan.opacity(0.13), location: 0.24),
+                            .init(color: .white.opacity(0.18), location: 0.47),
+                            .init(color: .purple.opacity(0.10), location: 0.62),
+                            .init(color: .yellow.opacity(0.08), location: 0.76),
+                            .init(color: .clear, location: 1)
+                        ], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: stripWidth,
+                               height: max(geometry.size.width, geometry.size.height) * 3)
+                        .rotationEffect(.degrees(-24 + (x - y) * 12))
+                        .position(x: geometry.size.width / 2 + travelX,
+                                  y: geometry.size.height * (0.5
+                                      + min(0.25, max(-0.25, CGFloat(y) * 0.25))))
+                        .blendMode(.screen)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
             }
-        }
     }
 }
 
@@ -282,6 +331,8 @@ private struct CelestialParallaxMotionModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var motion: CelestialParallaxMotion
+    @AppStorage(CelestialDepthPreferences.enabledKey) private var depthEnabled = true
+    @AppStorage(CelestialDepthPreferences.strengthKey) private var depthStrength = 1.0
     @State private var hasLease = false
 
     init(layer: CelestialParallaxLayer, enabled: Bool) {
@@ -291,23 +342,25 @@ private struct CelestialParallaxMotionModifier: ViewModifier {
     }
 
     private var shouldRun: Bool {
-        enabled && !reduceMotion && scenePhase == .active
+        enabled && depthEnabled && !reduceMotion && scenePhase == .active
     }
 
     func body(content: Content) -> some View {
         let visibleSample = shouldRun ? motion.sample : .zero
+        let strength = CelestialDepthPreferences.boundedStrength(depthStrength)
 
         content
             .modifier(CelestialCoverTilt(sample: visibleSample, enabled: layer == .cover && shouldRun))
-            .modifier(CelestialSkySheen(sample: visibleSample, enabled: layer == .background && shouldRun))
-            .modifier(CelestialPanelSheen(sample: visibleSample, enabled: layer == .interface && shouldRun))
-            .offset(visibleSample.offset(for: layer))
-            .rotationEffect(visibleSample.rotation(for: layer))
+            .modifier(CelestialSkySheen(sample: visibleSample, strength: strength, enabled: layer == .background && shouldRun))
+            .modifier(CelestialPanelSheen(sample: visibleSample, strength: strength, enabled: layer == .interface && shouldRun))
+            .offset(visibleSample.offset(for: layer, strength: strength))
+            .rotationEffect(visibleSample.rotation(for: layer, strength: strength))
             .animation(shouldRun ? .easeOut(duration: 0.16) : nil, value: visibleSample)
             .onAppear { reconcileLease() }
             .onChange(of: scenePhase) { _, _ in reconcileLease() }
             .onChange(of: reduceMotion) { _, _ in reconcileLease() }
             .onChange(of: enabled) { _, _ in reconcileLease() }
+            .onChange(of: depthEnabled) { _, _ in reconcileLease() }
             .onDisappear { releaseLease() }
     }
 
@@ -445,17 +498,22 @@ private struct CelestialParallaxHoverModifier: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.celestialPointerSample) private var pointerSample
+    @AppStorage(CelestialDepthPreferences.enabledKey) private var depthEnabled = true
+    @AppStorage(CelestialDepthPreferences.strengthKey) private var depthStrength = 1.0
 
-    private var shouldTrack: Bool { enabled && !reduceMotion && scenePhase == .active }
+    private var shouldTrack: Bool {
+        enabled && depthEnabled && !reduceMotion && scenePhase == .active
+    }
 
     func body(content: Content) -> some View {
         let visibleSample = shouldTrack ? pointerSample : .zero
+        let strength = CelestialDepthPreferences.boundedStrength(depthStrength)
         content
             .modifier(CelestialCoverTilt(sample: visibleSample, enabled: layer == .cover && shouldTrack))
-            .modifier(CelestialSkySheen(sample: visibleSample, enabled: layer == .background && shouldTrack))
-            .modifier(CelestialPanelSheen(sample: visibleSample, enabled: layer == .interface && shouldTrack))
-            .offset(visibleSample.offset(for: layer))
-            .rotationEffect(visibleSample.rotation(for: layer))
+            .modifier(CelestialSkySheen(sample: visibleSample, strength: strength, enabled: layer == .background && shouldTrack))
+            .modifier(CelestialPanelSheen(sample: visibleSample, strength: strength, enabled: layer == .interface && shouldTrack))
+            .offset(visibleSample.offset(for: layer, strength: strength))
+            .rotationEffect(visibleSample.rotation(for: layer, strength: strength))
             .animation(shouldTrack ? .easeOut(duration: 0.16) : nil, value: visibleSample)
     }
 }
