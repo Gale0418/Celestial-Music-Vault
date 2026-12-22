@@ -329,6 +329,8 @@ private struct CelestialParallaxMotionModifier: ViewModifier {
     let enabled: Bool
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var motion: CelestialParallaxMotion
     @AppStorage(CelestialDepthPreferences.enabledKey) private var depthEnabled = true
@@ -342,7 +344,8 @@ private struct CelestialParallaxMotionModifier: ViewModifier {
     }
 
     private var shouldRun: Bool {
-        enabled && depthEnabled && !reduceMotion && scenePhase == .active
+        enabled && depthEnabled && !reduceMotion && !reduceTransparency
+            && contrast != .increased && scenePhase == .active
     }
 
     func body(content: Content) -> some View {
@@ -359,6 +362,8 @@ private struct CelestialParallaxMotionModifier: ViewModifier {
             .onAppear { reconcileLease() }
             .onChange(of: scenePhase) { _, _ in reconcileLease() }
             .onChange(of: reduceMotion) { _, _ in reconcileLease() }
+            .onChange(of: reduceTransparency) { _, _ in reconcileLease() }
+            .onChange(of: contrast) { _, _ in reconcileLease() }
             .onChange(of: enabled) { _, _ in reconcileLease() }
             .onChange(of: depthEnabled) { _, _ in reconcileLease() }
             .onDisappear { releaseLease() }
@@ -496,13 +501,16 @@ private struct CelestialParallaxHoverModifier: ViewModifier {
     let layer: CelestialParallaxLayer
     let enabled: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.celestialPointerSample) private var pointerSample
     @AppStorage(CelestialDepthPreferences.enabledKey) private var depthEnabled = true
     @AppStorage(CelestialDepthPreferences.strengthKey) private var depthStrength = 1.0
 
     private var shouldTrack: Bool {
-        enabled && depthEnabled && !reduceMotion && scenePhase == .active
+        enabled && depthEnabled && !reduceMotion && !reduceTransparency
+            && contrast != .increased && scenePhase == .active
     }
 
     func body(content: Content) -> some View {
