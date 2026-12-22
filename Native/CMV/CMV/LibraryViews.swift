@@ -2705,6 +2705,8 @@ struct SettingsView: View {
     @Environment(\.cmvTheme) private var theme
     @Environment(AppModel.self) private var appModel
     @AppStorage(AppLanguage.preferenceKey) private var appLanguage = "system"
+    @AppStorage(CelestialDepthPreferences.enabledKey) private var saturnDepthEnabled = true
+    @AppStorage(CelestialDepthPreferences.strengthKey) private var saturnDepthStrength = 1.0
     var body: some View {
         settingsForm
             .modifier(CMVStorybookContainerStyle())
@@ -2777,6 +2779,22 @@ struct SettingsView: View {
             .listRowBackground(theme.isStorybook ? theme.surface : nil)
             .id(appLanguage)
             .accessibilityHint(AppLanguage.localized("鎖定的 Pro 主題會開啟升級頁"))
+            Section("土星立體景深") {
+                Toggle("啟用傾斜與游標視差", isOn: $saturnDepthEnabled)
+                HStack(spacing: 12) {
+                    Text("景深強度")
+                    Slider(value: $saturnDepthStrength, in: 0.5...2.0, step: 0.1)
+                        .accessibilityLabel("土星景深強度")
+                    Text(String(format: "%.1f×", saturnDepthStrength))
+                        .monospacedDigit()
+                        .frame(minWidth: 46, alignment: .trailing)
+                }
+                .disabled(!saturnDepthEnabled)
+                Text("只影響土星環軌站：iPad 隨裝置傾斜、Mac 隨游標移動。減少動態效果時自動停用視差，文字與播放控制不會移位。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            .listRowBackground(theme.isStorybook ? theme.surface : nil)
             Section("曲庫") {
                 NavigationLink { MusicSourcesSettingsView() } label: {
                     Label("音樂來源", systemImage: "externaldrive.connected.to.line.below")
