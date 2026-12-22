@@ -61,6 +61,7 @@ struct CMVStorybookRowStyle: ViewModifier {
 
 struct RootView: View {
     @Environment(AppModel.self) private var appModel
+    @AppStorage(CelestialDepthPreferences.enabledKey) private var saturnDepthEnabled = true
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -96,7 +97,7 @@ struct RootView: View {
                 }
             }
             .environment(\.cmvRootViewport, rootViewport)
-            .celestialPointerSurface(enabled: appModel.selectedTheme == .titaniumEclipse)
+            .celestialPointerSurface(enabled: appModel.selectedTheme == .titaniumEclipse && saturnDepthEnabled)
             .modifier(CMVStorybookTextStyle())
             .environment(\.cmvTheme, .palette(appModel.selectedTheme))
             .preferredColorScheme(appModel.selectedTheme == .emeraldAurora ? .light : .dark)
