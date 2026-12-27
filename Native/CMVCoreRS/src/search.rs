@@ -21,50 +21,55 @@ pub struct SearchResult {
 /// Apple target. Empty queries rank favorites and highly-rated tracks first,
 /// then use title order, identifier, and input order as stable tie-breakers.
 pub fn search_tracks(query: &str, tracks: &[SearchTrack], limit: usize) -> Vec<SearchResult> {
+    use std::cmp::Reverse;
+
+    if limit == 0 {
+        return Vec::new();
+    }
+
     let query = normalize(query);
-    let mut scored: Vec<(usize, u32, String, String)> = tracks
+    let mut scored: Vec<_> = tracks
         .iter()
         .enumerate()
         .filter_map(|(index, track)| {
-            let score = score_track(&query, track);
+            let title = normalize(&track.title);
+            let score = score_track(&query, track, &title);
             if !query.is_empty() && score == 0 {
                 return None;
             }
-            Some((
-                index,
-                score,
-                normalize(&track.title),
-                track.identifier.clone(),
-            ))
+            Some((Reverse(score), title, track.identifier.as_str(), index))
         })
         .collect();
 
-    scored.sort_by(|left, right| {
-        right
-            .1
-            .cmp(&left.1)
-            .then_with(|| left.2.cmp(&right.2))
-            .then_with(|| left.3.cmp(&right.3))
-            .then_with(|| left.0.cmp(&right.0))
-    });
-
+    // The input index breaks even exact ties, so partitioning cannot change
+    // which items make the cut. Only the requested prefix needs a full sort.
+    if limit < scored.len() {
+        scored.select_nth_unstable(limit);
+        scored.truncate(limit);
+    }
+    scored.sort_unstable();
     scored
         .into_iter()
-        .take(limit)
-        .map(|(_, score, _, identifier)| SearchResult { identifier, score })
+        .map(|(Reverse(score), _, identifier, _)| SearchResult {
+            identifier: identifier.to_owned(),
+            score,
+        })
         .collect()
 }
 
-fn score_track(query: &str, track: &SearchTrack) -> u32 {
+fn score_track(query: &str, track: &SearchTrack, title: &str) -> u32 {
     let mut score = track.favorite as u32 * 50 + u32::from(track.rating.min(5)) * 10;
     if query.is_empty() {
         return score;
     }
 
-    let title = normalize(&track.title);
     let artist = normalize(&track.artist);
     let album = normalize(&track.album);
-    let fields = [(&title, 1_000_u32), (&artist, 600), (&album, 500)];
+    let fields = [
+        (title, 1_000_u32),
+        (artist.as_str(), 600),
+        (album.as_str(), 500),
+    ];
     for token in query.split_whitespace() {
         let mut matched = false;
         for (field, weight) in fields {
@@ -173,6 +178,58 @@ mod tests {
         favorite.favorite = true;
         let results = search_tracks("", &[favorite, track("a", "Alpha", "A", "B")], 10);
         assert_eq!(results[0].identifier, "z");
+    }
+
+    #[test]
+    fn limited_search_matches_full_ranking_across_ties_and_filters() {
+        let titles = [
+            "ΟΣ",
+            " 公園\tStar ",
+            "star",
+            "STAR",
+            "星 夜",
+            "",
+            "Starship",
+        ];
+        let tracks: Vec<_> = (0..257)
+            .map(|i| {
+                let mut item = track(
+                    &format!("id-{}", i % 43),
+                    titles[(i * 13) % titles.len()],
+                    if i % 4 == 0 { "Star" } else { "Side" },
+                    "夜",
+                );
+                item.favorite = i % 7 == 0;
+                item.rating = (i % 9) as u8;
+                item
+            })
+            .collect();
+
+        for query in ["", "  ", "ΟΣ", "star", "star 夜", "星", "missing", "ar"] {
+            let mut expected: Vec<_> = tracks
+                .iter()
+                .enumerate()
+                .filter_map(|(index, item)| {
+                    let hit = search_tracks(query, std::slice::from_ref(item), 1).pop()?;
+                    Some((index, normalize(&item.title), hit))
+                })
+                .collect();
+            expected.sort_by(|a, b| {
+                b.2.score
+                    .cmp(&a.2.score)
+                    .then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| a.2.identifier.cmp(&b.2.identifier))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+            let expected: Vec<_> = expected.into_iter().map(|(_, _, hit)| hit).collect();
+            for limit in [0, 1, 2, 7, 31, 256, 257, usize::MAX] {
+                assert_eq!(
+                    search_tracks(query, &tracks, limit),
+                    &expected[..limit.min(expected.len())],
+                    "query={query:?} limit={limit}",
+                );
+            }
+        }
     }
 
     #[test]
